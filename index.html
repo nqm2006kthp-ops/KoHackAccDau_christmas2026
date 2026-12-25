@@ -19,14 +19,69 @@
   </main>
 
   <div class="letter-overlay" id="letterOverlay" hidden aria-hidden="true">
-    <article class="letter" role="dialog" aria-modal="true" aria-labelledby="letterTitle">
-      <h1 id="letterTitle"></h1>
-      <p class="greeting" id="letterGreeting"></p>
-      <div class="body" id="letterBody"></div>
-      <p class="closing" id="letterClosing"></p>
-      <p class="signature" id="letterSignature"></p>
-      <button class="fold" id="foldBtn" type="button">Fold letter</button>
+    <!-- Letter Selection Menu -->
+    <section class="letter-menu" id="letterListView" role="dialog" aria-modal="true" aria-labelledby="letterMenuTitle">
+      <header class="letter-menu-head">
+        <h2 id="letterMenuTitle">Christmas Letters</h2>
+        <button class="menu-btn primary" id="newLetterBtn" type="button">+ New letter</button>
+      </header>
+      <div class="letter-list" id="letterList" role="list"></div>
+      <footer class="letter-menu-foot">
+        <button class="fold" id="foldListBtn" type="button">Fold letter</button>
+      </footer>
+    </section>
+
+    <!-- Letter Reader View -->
+    <article class="letter" id="letterReadView" role="dialog" aria-modal="true" aria-labelledby="letterTitle" hidden>
+      <div class="letter-scroll" id="letterScroll">
+        <h1 id="letterTitle"></h1>
+        <p class="greeting" id="letterGreeting"></p>
+        <div class="body" id="letterBody"></div>
+        <p class="closing" id="letterClosing"></p>
+        <p class="signature" id="letterSignature"></p>
+      </div>
+      <div class="letter-actions">
+        <button class="letter-act" id="backToListBtn" type="button">&#8592; Letters</button>
+        <button class="letter-act" id="editLetterBtn" type="button" hidden>Edit</button>
+        <button class="letter-act danger" id="deleteLetterBtn" type="button" hidden>Delete</button>
+        <button class="fold" id="foldBtn" type="button">Fold letter</button>
+      </div>
     </article>
+
+    <!-- Create / Edit Letter Form View -->
+    <form class="letter-menu letter-form" id="letterFormView" role="dialog" aria-modal="true" aria-labelledby="letterFormHeading" hidden>
+      <header class="letter-menu-head">
+        <h2 id="letterFormHeading">New Letter</h2>
+      </header>
+      <div class="form-scroll">
+        <label class="form-field">
+          <span>Title</span>
+          <input type="text" id="inputTitle" maxlength="80" placeholder="A Christmas Letter" required>
+        </label>
+        <label class="form-field">
+          <span>Greeting</span>
+          <input type="text" id="inputGreeting" maxlength="80" placeholder="Dear friend,">
+        </label>
+        <label class="form-field">
+          <span>Message (separate paragraphs with a blank line)</span>
+          <textarea id="inputBody" rows="6" placeholder="Write your Christmas message here..." required></textarea>
+        </label>
+        <div class="form-row">
+          <label class="form-field">
+            <span>Closing</span>
+            <input type="text" id="inputClosing" maxlength="80" placeholder="With warmth,">
+          </label>
+          <label class="form-field">
+            <span>Signature</span>
+            <input type="text" id="inputSignature" maxlength="80" placeholder="Your Friend">
+          </label>
+        </div>
+      </div>
+      <footer class="letter-menu-foot form-actions">
+        <button class="menu-btn" id="cancelFormBtn" type="button">Cancel</button>
+        <button class="menu-btn primary" id="saveFormBtn" type="submit">Save letter</button>
+      </footer>
+    </form>
   </div>
 
   <script type="module" src="js/main.js"></script>

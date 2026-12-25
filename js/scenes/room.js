@@ -545,6 +545,8 @@ export class RoomScene {
     this.hover = false;
     this.info = { fire: 0, bulbs: 0, totalBulbs: NB, snow: 0 };
     this._baked = false;
+    this._bakeJob = null;
+    this._glimpseRGBA = null;
     this.img = new Float32Array(W * H * 3);
     this.rgba = new Uint8ClampedArray(W * H * 4);
     this._lv = new Float32Array(NB);
@@ -573,9 +575,13 @@ export class RoomScene {
     this.sparkR = Array.from({ length: 14 }, () => [Rsp(), Rsp() - 0.5, Rsp() * 6]);
   }
 
-  ensureBaked() {
-    if (this._baked) return;
-    this._baked = true;
+  get isBaked() {
+    return this._baked;
+  }
+
+  /** Initialize incremental bake state once */
+  _initBakeJob() {
+    if (this._bakeJob) return this._bakeJob;
     const N = W * H;
     const prims = buildPrims();
     const solid = prims.filter((p) => p.grp !== 'lamp');
@@ -584,54 +590,91 @@ export class RoomScene {
     const aoThings = solid.filter((p) => p.grp !== 'ghost');
     const visiblePrims = prims.filter((p) => p.grp !== 'ghost');
 
-    const D = new Float32Array(N * 3);
-    const T = new Float32Array(N);
-    const P = new Float32Array(N * 3);
-    const Nrm = new Float32Array(N * 3);
-    const ID = new Int32Array(N);
-    const ALB = new Float32Array(N * 3);
-    const EM = new Float32Array(N * 3);
-    const OUT = new Uint8Array(N);
-    const INS = new Uint8Array(N);
-    const GLASS = new Uint8Array(N);
-    const FLOOR = new Uint8Array(N);
-    const ENV_MASK = new Uint8Array(N);
-    const FIRE_IDX = [], LOG_IDX = [], FROST_IDX = [], GLASS_IDX = [];
+    this._bakeJob = {
+      phase: 0,
+      cursor: 0,
+      sub: 0,
+      N,
+      solid, notree, inside, aoThings, visiblePrims,
+      D: new Float32Array(N * 3),
+      T: new Float32Array(N),
+      P: new Float32Array(N * 3),
+      Nrm: new Float32Array(N * 3),
+      ID: new Int32Array(N),
+      ALB: new Float32Array(N * 3),
+      EM: new Float32Array(N * 3),
+      OUT: new Uint8Array(N),
+      INS: new Uint8Array(N),
+      GLASS: new Uint8Array(N),
+      FLOOR: new Uint8Array(N),
+      ENV_MASK: new Uint8Array(N),
+      FIRE_IDX: [], LOG_IDX: [], FROST_IDX: [], GLASS_IDX: [],
+      plTasks: null,
+      plOut: null,
+      Rao: rng(3),
+      ao: new Float32Array(N),
+      moonL: new Float32Array(N),
+      bulbGlows: new Array(NB),
+      candGlows: new Array(CANDLE.length),
+    };
+    return this._bakeJob;
+  }
 
-    // 1. Cast primary rays
+  /**
+   * Perform up to `budgetMs` milliseconds of Scene 3 baking work without blocking the UI.
+   * Returns `true` once baking + dome glimpse pre-warming is completely finished.
+   */
+  bakeStep(budgetMs = 10) {
+    if (this._baked) return true;
+    const job = this._initBakeJob();
+    const deadline = performance.now() + budgetMs;
+    const {
+      N, solid, notree, inside, aoThings, visiblePrims,
+      D, T, P, Nrm, ID, ALB, EM, OUT, INS, GLASS, FLOOR, ENV_MASK,
+      FIRE_IDX, LOG_IDX, FROST_IDX, GLASS_IDX,
+    } = job;
     const [ex, ey, ez] = EYE;
-    for (let py = 0; py < H; py++) {
-      const uy = -(py + 0.5 - H / 2) / FOC;
-      for (let px = 0; px < W; px++) {
-        const idx = py * W + px, i3 = idx * 3;
-        const ux = (px + 0.5 - W / 2) / FOC;
-        let dx = CF[0] + ux * CR[0] + uy * CU[0];
-        let dy = CF[1] + ux * CR[1] + uy * CU[1];
-        let dz = CF[2] + ux * CR[2] + uy * CU[2];
-        const l = Math.hypot(dx, dy, dz);
-        dx /= l; dy /= l; dz /= l;
-        if (Math.abs(dx) < 1e-7) dx = 1e-7;
-        if (Math.abs(dy) < 1e-7) dy = 1e-7;
-        if (Math.abs(dz) < 1e-7) dz = 1e-7;
-        D[i3] = dx; D[i3 + 1] = dy; D[i3 + 2] = dz;
 
-        let bestT = INF, bestK = -1;
-        for (let k = 0; k < visiblePrims.length; k++) {
-          const t = hitOne(visiblePrims[k], ex, ey, ez, dx, dy, dz);
-          if (t < bestT) { bestT = t; bestK = k; }
+    while (!this._baked) {
+      // Phase 0: Cast primary rays (row chunks)
+      if (job.phase === 0) {
+        const endY = Math.min(H, job.cursor + 12);
+        for (let py = job.cursor; py < endY; py++) {
+          const uy = -(py + 0.5 - H / 2) / FOC;
+          for (let px = 0; px < W; px++) {
+            const idx = py * W + px, i3 = idx * 3;
+            const ux = (px + 0.5 - W / 2) / FOC;
+            let dx = CF[0] + ux * CR[0] + uy * CU[0];
+            let dy = CF[1] + ux * CR[1] + uy * CU[1];
+            let dz = CF[2] + ux * CR[2] + uy * CU[2];
+            const l = Math.hypot(dx, dy, dz);
+            dx /= l; dy /= l; dz /= l;
+            if (Math.abs(dx) < 1e-7) dx = 1e-7;
+            if (Math.abs(dy) < 1e-7) dy = 1e-7;
+            if (Math.abs(dz) < 1e-7) dz = 1e-7;
+            D[i3] = dx; D[i3 + 1] = dy; D[i3 + 2] = dz;
+
+            let bestT = INF, bestK = -1;
+            for (let k = 0; k < visiblePrims.length; k++) {
+              const t = hitOne(visiblePrims[k], ex, ey, ez, dx, dy, dz);
+              if (t < bestT) { bestT = t; bestK = k; }
+            }
+            T[idx] = bestT;
+            ID[idx] = bestK;
+            const clampedT = bestT < 500 ? bestT : 500;
+            const hx = ex + dx * clampedT, hy = ey + dy * clampedT, hz_ = ez + dz * clampedT;
+            P[i3] = hx; P[i3 + 1] = hy; P[i3 + 2] = hz_;
+            if (bestK >= 0) normalOne(visiblePrims[bestK], hx, hy, hz_, Nrm, i3);
+          }
         }
-        T[idx] = bestT;
-        ID[idx] = bestK;
-        const clampedT = bestT < 500 ? bestT : 500;
-        const hx = ex + dx * clampedT, hy = ey + dy * clampedT, hz_ = ez + dz * clampedT;
-        P[i3] = hx; P[i3 + 1] = hy; P[i3 + 2] = hz_;
-        if (bestK >= 0) normalOne(visiblePrims[bestK], hx, hy, hz_, Nrm, i3);
+        job.cursor = endY;
+        if (job.cursor >= H) { job.phase = 1; job.cursor = 0; }
       }
-    }
-
-    // 2. Procedural paint + masks
-    const pw = (WX1 - WX0) / PANES[0], ph = (WY1 - WY0) / PANES[1];
-    for (let idx = 0; idx < N; idx++) {
+      // Phase 1: Procedural paint + masks (pixel chunks)
+      else if (job.phase === 1) {
+        const pw = (WX1 - WX0) / PANES[0], ph = (WY1 - WY0) / PANES[1];
+        const endI = Math.min(N, job.cursor + 9000);
+        for (let idx = job.cursor; idx < endI; idx++) {
       const i3 = idx * 3;
       const k = ID[idx];
       const pr = k >= 0 ? visiblePrims[k] : null;
@@ -863,150 +906,225 @@ export class RoomScene {
 
       ALB[i3] = ar; ALB[i3 + 1] = ag; ALB[i3 + 2] = ab;
       EM[i3] = er; EM[i3 + 1] = eg; EM[i3 + 2] = eb;
-    }
-
-    // 3. Bake static lightmaps (pointlight, moonlight, AO, sheen)
-    const bakePL = (S, things, wrap = 0, soft = 0.3) => {
-      const out = new Float32Array(N);
-      const [sx, sy, sz] = S;
-      for (let i = 0; i < N; i++) {
-        if (!INS[i] && things !== null) continue;
-        const i3 = i * 3;
-        const px = P[i3], py = P[i3 + 1], pz = P[i3 + 2];
-        const lx = sx - px, ly = sy - py, lz = sz - pz;
-        const d2 = lx * lx + ly * ly + lz * lz;
-        const d = Math.sqrt(d2) || 1e-6;
-        const nl = (Nrm[i3] * lx + Nrm[i3 + 1] * ly + Nrm[i3 + 2] * lz) / d;
-        const e = clamp((nl + wrap) / (1 + wrap)) / (soft + d2);
-        if (e > 1e-4) {
-          if (things && shadowedOne(px + Nrm[i3] * 4e-3, py + Nrm[i3 + 1] * 4e-3, pz + Nrm[i3 + 2] * 4e-3, lx / d, ly / d, lz / d, d - 0.05, things)) {
-            continue;
+        }
+        job.cursor = endI;
+        if (job.cursor >= N) {
+          job.phase = 2;
+          job.sub = 0;
+          job.cursor = 0;
+          job.plTasks = [
+            ['fire1', FIRE1, solid, 0.0, 0.5],
+            ['fire2', FIRE2, solid, 0.0, 0.5],
+            ['fireb', [1.25, 0.45, FZ], null, 0.6, 1.2],
+            ['tr1', [TREE[0], 0.9, TREE[1]], notree, 0.3, 0.8],
+            ['tr2', [TREE[0], 1.6, TREE[1]], notree, 0.3, 0.8],
+            ['starL', STAR, notree, 0.2, 0.4],
+            ['mantL', [1.0, MANT + 0.12, FZ], solid, 0.3, 0.6],
+            ['sideL', SIDE, solid, 0.25, 1.0],
+            ['lampL', LAMP, null, 0.4, 2.0],
+          ];
+          job.plOut = new Float32Array(N);
+        }
+      }
+      // Phase 2: Static point-light maps (chunked)
+      else if (job.phase === 2) {
+        const [name, S, things, wrap, soft] = job.plTasks[job.sub];
+        const out = job.plOut;
+        const [sx, sy, sz] = S;
+        const endI = Math.min(N, job.cursor + (things ? 5500 : 20000));
+        for (let i = job.cursor; i < endI; i++) {
+          if (!INS[i] && things !== null) continue;
+          const i3 = i * 3;
+          const px = P[i3], py = P[i3 + 1], pz = P[i3 + 2];
+          const lx = sx - px, ly = sy - py, lz = sz - pz;
+          const d2 = lx * lx + ly * ly + lz * lz;
+          const d = Math.sqrt(d2) || 1e-6;
+          const nl = (Nrm[i3] * lx + Nrm[i3 + 1] * ly + Nrm[i3 + 2] * lz) / d;
+          const e = clamp((nl + wrap) / (1 + wrap)) / (soft + d2);
+          if (e > 1e-4) {
+            if (things && shadowedOne(px + Nrm[i3] * 4e-3, py + Nrm[i3 + 1] * 4e-3, pz + Nrm[i3 + 2] * 4e-3, lx / d, ly / d, lz / d, d - 0.05, things)) {
+              continue;
+            }
+            out[i] = e;
           }
-          out[i] = e;
+        }
+        job.cursor = endI;
+        if (job.cursor >= N) {
+          job[name] = out;
+          job.sub++;
+          job.cursor = 0;
+          if (job.sub >= job.plTasks.length) {
+            this.fire1 = job.fire1;
+            this.fire2 = job.fire2;
+            this.fireb = job.fireb;
+            this.treeL = new Float32Array(N);
+            for (let i = 0; i < N; i++) this.treeL[i] = (job.tr1[i] + job.tr2[i]) * 0.5;
+            this.starL = job.starL;
+            this.mantL = job.mantL;
+            this.sideL = job.sideL;
+            this.lampL = job.lampL;
+            job.phase = 3;
+            job.cursor = 0;
+          } else {
+            job.plOut = new Float32Array(N);
+          }
         }
       }
-      return out;
-    };
-
-    this.fire1 = bakePL(FIRE1, solid, 0.0, 0.5);
-    this.fire2 = bakePL(FIRE2, solid, 0.0, 0.5);
-    this.fireb = bakePL([1.25, 0.45, FZ], null, 0.6, 1.2);
-    const tr1 = bakePL([TREE[0], 0.9, TREE[1]], notree, 0.3, 0.8);
-    const tr2 = bakePL([TREE[0], 1.6, TREE[1]], notree, 0.3, 0.8);
-    this.treeL = new Float32Array(N);
-    for (let i = 0; i < N; i++) this.treeL[i] = (tr1[i] + tr2[i]) * 0.5;
-    this.starL = bakePL(STAR, notree, 0.2, 0.4);
-    this.mantL = bakePL([1.0, MANT + 0.12, FZ], solid, 0.3, 0.6);
-    this.sideL = bakePL(SIDE, solid, 0.25, 1.0);
-    this.lampL = bakePL(LAMP, null, 0.4, 2.0);
-
-    // Moonlight
-    this.moonL = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      if (!INS[i]) continue;
-      const i3 = i * 3;
-      const e = Math.max(0, Nrm[i3] * MOON[0] + Nrm[i3 + 1] * MOON[1] + Nrm[i3 + 2] * MOON[2]);
-      if (e > 0 && !shadowedOne(P[i3] + Nrm[i3] * 4e-3, P[i3 + 1] + Nrm[i3 + 1] * 4e-3, P[i3 + 2] + Nrm[i3 + 2] * 4e-3, MOON[0], MOON[1], MOON[2], 7.0, inside)) {
-        this.moonL[i] = e;
-      }
-    }
-
-    // AO (8 samples — fast and smooth)
-    const Rao = rng(3);
-    this.ao = new Float32Array(N);
-    const aoN = 8;
-    for (let i = 0; i < N; i++) {
-      const i3 = i * 3;
-      const nx = Nrm[i3], ny = Nrm[i3 + 1], nz = Nrm[i3 + 2];
-      const ox = P[i3] + nx * 4e-3, oy = P[i3 + 1] + ny * 4e-3, oz = P[i3 + 2] + nz * 4e-3;
-      let free = 0;
-      for (let s = 0; s < aoN; s++) {
-        let rx = randNormal(Rao), ry = randNormal(Rao), rz = randNormal(Rao);
-        const rl = Math.hypot(rx, ry, rz) || 1;
-        rx /= rl; ry /= rl; rz /= rl;
-        const sgn = (rx * nx + ry * ny + rz * nz) >= 0 ? 1 : -1;
-        let dx = rx * sgn * 0.75 + nx * 0.5, dy = ry * sgn * 0.75 + ny * 0.5, dz = rz * sgn * 0.75 + nz * 0.5;
-        const dl = Math.hypot(dx, dy, dz) || 1;
-        if (!shadowedOne(ox, oy, oz, dx / dl, dy / dl, dz / dl, 0.55, aoThings)) free++;
-      }
-      this.ao[i] = free / aoN;
-    }
-
-    // Sparse local bulb & candle glows (fast per-frame evaluation)
-    const bakeGlowSparse = (S, reach) => {
-      const idxs = [], vals = [];
-      const [sx, sy, sz] = S, r2 = reach * reach;
-      for (let i = 0; i < N; i++) {
-        if (!INS[i]) continue;
-        const i3 = i * 3;
-        const lx = sx - P[i3], ly = sy - P[i3 + 1], lz = sz - P[i3 + 2];
-        const d2 = lx * lx + ly * ly + lz * lz;
-        if (d2 >= r2) continue;
-        const nl = (Nrm[i3] * lx + Nrm[i3 + 1] * ly + Nrm[i3 + 2] * lz) / Math.sqrt(d2 + 1e-9);
-        const e = clamp(nl * 0.75 + 0.25) / (0.012 + d2) * (1 - d2 / r2);
-        if (e > 0.02) { idxs.push(i); vals.push(e); }
-      }
-      return { idx: Int32Array.from(idxs), val: Float32Array.from(vals) };
-    };
-    this.bulbGlows = BULB.map((b) => bakeGlowSparse(b, 1.3));
-    this.candGlows = CANDLE.map((c) => bakeGlowSparse(c, 1.8));
-
-    // Floor sheen from fire
-    this.sheen = new Float32Array(N);
-    for (let i = 0; i < N; i++) {
-      if (!FLOOR[i] || this.fire1[i] <= 1e-5) continue;
-      const i3 = i * 3;
-      const lx = FIRE1[0] - P[i3], ly = FIRE1[1] - P[i3 + 1], lz = FIRE1[2] - P[i3 + 2];
-      const d2 = lx * lx + ly * ly + lz * lz;
-      const d = Math.sqrt(d2) || 1;
-      let hx = lx / d - D[i3], hy = ly / d - D[i3 + 1], hz_ = lz / d - D[i3 + 2];
-      const hl = Math.hypot(hx, hy, hz_) || 1;
-      hy /= hl;
-      const b = Math.floor(P[i3 + 2] / 0.14);
-      const gloss = (0.45 + 0.9 * hash01(b + 3)) * (Math.abs(P[i3 + 2] / 0.14 - b - 0.5) < 0.42 ? 1 : 0);
-      const wave = 0.75 + 0.5 * vnoise(P[i3] * 7.0, P[i3 + 2] * 40.0);
-      this.sheen[i] = Math.pow(Math.max(0, hy), 14) * gloss * wave / (0.6 + 0.10 * d2);
-    }
-
-    // Cat screen bounding window
-    let minX = W, maxX = 0, minY = H, maxY = 0;
-    for (const u of [-0.52, 0.52]) {
-      for (const y of [-0.02, 0.50]) {
-        for (const n of [-0.42, 0.50]) {
-          const [px, py] = project1(lay(u, y, n));
-          if (px < minX) minX = px; if (px > maxX) maxX = px;
-          if (py < minY) minY = py; if (py > maxY) maxY = py;
+      // Phase 3: Moonlight shadow map
+      else if (job.phase === 3) {
+        const endI = Math.min(N, job.cursor + 7000);
+        const moonL = job.moonL;
+        for (let i = job.cursor; i < endI; i++) {
+          if (!INS[i]) continue;
+          const i3 = i * 3;
+          const e = Math.max(0, Nrm[i3] * MOON[0] + Nrm[i3 + 1] * MOON[1] + Nrm[i3 + 2] * MOON[2]);
+          if (e > 0 && !shadowedOne(P[i3] + Nrm[i3] * 4e-3, P[i3 + 1] + Nrm[i3 + 1] * 4e-3, P[i3 + 2] + Nrm[i3 + 2] * 4e-3, MOON[0], MOON[1], MOON[2], 7.0, inside)) {
+            moonL[i] = e;
+          }
+        }
+        job.cursor = endI;
+        if (job.cursor >= N) {
+          this.moonL = moonL;
+          job.phase = 4;
+          job.cursor = 0;
         }
       }
+      // Phase 4: AO (8 samples, chunked)
+      else if (job.phase === 4) {
+        const endI = Math.min(N, job.cursor + 2400);
+        const ao = job.ao, Rao = job.Rao, aoN = 8;
+        for (let i = job.cursor; i < endI; i++) {
+          const i3 = i * 3;
+          const nx = Nrm[i3], ny = Nrm[i3 + 1], nz = Nrm[i3 + 2];
+          const ox = P[i3] + nx * 4e-3, oy = P[i3 + 1] + ny * 4e-3, oz = P[i3 + 2] + nz * 4e-3;
+          let free = 0;
+          for (let s = 0; s < aoN; s++) {
+            let rx = randNormal(Rao), ry = randNormal(Rao), rz = randNormal(Rao);
+            const rl = Math.hypot(rx, ry, rz) || 1;
+            rx /= rl; ry /= rl; rz /= rl;
+            const sgn = (rx * nx + ry * ny + rz * nz) >= 0 ? 1 : -1;
+            let dx = rx * sgn * 0.75 + nx * 0.5, dy = ry * sgn * 0.75 + ny * 0.5, dz = rz * sgn * 0.75 + nz * 0.5;
+            const dl = Math.hypot(dx, dy, dz) || 1;
+            if (!shadowedOne(ox, oy, oz, dx / dl, dy / dl, dz / dl, 0.55, aoThings)) free++;
+          }
+          ao[i] = free / aoN;
+        }
+        job.cursor = endI;
+        if (job.cursor >= N) {
+          this.ao = ao;
+          job.phase = 5;
+          job.cursor = 0;
+        }
+      }
+      // Phase 5: Sparse local bulb & candle glows
+      else if (job.phase === 5) {
+        const total = NB + CANDLE.length;
+        const endK = Math.min(total, job.cursor + 8);
+        for (let k = job.cursor; k < endK; k++) {
+          const isBulb = k < NB;
+          const S = isBulb ? BULB[k] : CANDLE[k - NB];
+          const reach = isBulb ? 1.3 : 1.8;
+          const idxs = [], vals = [];
+          const [sx, sy, sz] = S, r2 = reach * reach;
+          for (let i = 0; i < N; i++) {
+            if (!INS[i]) continue;
+            const i3 = i * 3;
+            const lx = sx - P[i3], ly = sy - P[i3 + 1], lz = sz - P[i3 + 2];
+            const d2 = lx * lx + ly * ly + lz * lz;
+            if (d2 >= r2) continue;
+            const nl = (Nrm[i3] * lx + Nrm[i3 + 1] * ly + Nrm[i3 + 2] * lz) / Math.sqrt(d2 + 1e-9);
+            const e = clamp(nl * 0.75 + 0.25) / (0.012 + d2) * (1 - d2 / r2);
+            if (e > 0.02) { idxs.push(i); vals.push(e); }
+          }
+          const entry = { idx: Int32Array.from(idxs), val: Float32Array.from(vals) };
+          if (isBulb) job.bulbGlows[k] = entry;
+          else job.candGlows[k - NB] = entry;
+        }
+        job.cursor = endK;
+        if (job.cursor >= total) {
+          this.bulbGlows = job.bulbGlows;
+          this.candGlows = job.candGlows;
+          job.phase = 6;
+        }
+      }
+      // Phase 6: Finalize sheen, projections, buffers & warm dome glimpse cache
+      else {
+        this.sheen = new Float32Array(N);
+        for (let i = 0; i < N; i++) {
+          if (!FLOOR[i] || this.fire1[i] <= 1e-5) continue;
+          const i3 = i * 3;
+          const lx = FIRE1[0] - P[i3], ly = FIRE1[1] - P[i3 + 1], lz = FIRE1[2] - P[i3 + 2];
+          const d2 = lx * lx + ly * ly + lz * lz;
+          const d = Math.sqrt(d2) || 1;
+          let hx = lx / d - D[i3], hy = ly / d - D[i3 + 1], hz_ = lz / d - D[i3 + 2];
+          const hl = Math.hypot(hx, hy, hz_) || 1;
+          hy /= hl;
+          const b = Math.floor(P[i3 + 2] / 0.14);
+          const gloss = (0.45 + 0.9 * hash01(b + 3)) * (Math.abs(P[i3 + 2] / 0.14 - b - 0.5) < 0.42 ? 1 : 0);
+          const wave = 0.75 + 0.5 * vnoise(P[i3] * 7.0, P[i3 + 2] * 40.0);
+          this.sheen[i] = Math.pow(Math.max(0, hy), 14) * gloss * wave / (0.6 + 0.10 * d2);
+        }
+
+        let minX = W, maxX = 0, minY = H, maxY = 0;
+        for (const u of [-0.52, 0.52]) {
+          for (const y of [-0.02, 0.50]) {
+            for (const n of [-0.42, 0.50]) {
+              const [px, py] = project1(lay(u, y, n));
+              if (px < minX) minX = px; if (px > maxX) maxX = px;
+              if (py < minY) minY = py; if (py > maxY) maxY = py;
+            }
+          }
+        }
+        const catWin = [];
+        const y0 = Math.max(Math.floor(minY), 0), y1 = Math.min(Math.floor(maxY) + 2, H);
+        const x0 = Math.max(Math.floor(minX), 0), x1 = Math.min(Math.floor(maxX) + 2, W);
+        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) catWin.push(y * W + x);
+        this.CATWIN = Int32Array.from(catWin);
+
+        this.bulbProj = BULB.map((b) => {
+          const [px, py, d] = project1(b);
+          const j = clamp(Math.round(py), 0, H - 1) * W + clamp(Math.round(px), 0, W - 1);
+          const seen = d < T[j] + 0.07;
+          const [fx, fy] = project1([b[0], -b[1], b[2]]);
+          const fj = clamp(Math.round(fy), 0, H - 1) * W + clamp(Math.round(fx), 0, W - 1);
+          const [gx, gy] = project1([b[0], b[1], 2 * RZ - b[2]]);
+          const gj = clamp(Math.round(gy), 0, H - 1) * W + clamp(Math.round(gx), 0, W - 1);
+          return { px, py, seen, fj, gx, gy, gInGlass: GLASS[gj] === 1 };
+        });
+        this.candProj = CANDLE.map((c) => project1(c));
+        this.lampProj = project1(LAMP);
+        this.starProj = project1(STAR);
+
+        this.D = D; this.T = T; this.P = P; this.Nrm = Nrm;
+        this.ALB = ALB; this.EM = EM; this.OUT = OUT; this.INS = INS;
+        this.GLASS = GLASS; this.FLOOR = FLOOR; this.ENV_MASK = ENV_MASK;
+        this.FIRE_IDX = Int32Array.from(FIRE_IDX);
+        this.LOG_IDX = Int32Array.from(LOG_IDX);
+        this.FROST_IDX = Int32Array.from(FROST_IDX);
+        this.GLASS_IDX = Int32Array.from(GLASS_IDX);
+
+        this._baked = true;
+        this._bakeJob = null;
+        // Pre-warm one cached cozy glimpse frame for instant zero-lag zoom transition
+        this._glimpseRGBA = new Uint8ClampedArray(this.renderFrame(13.5, 13.5));
+        return true;
+      }
+
+      if (budgetMs > 0 && performance.now() >= deadline) return false;
     }
-    const catWin = [];
-    const y0 = Math.max(Math.floor(minY), 0), y1 = Math.min(Math.floor(maxY) + 2, H);
-    const x0 = Math.max(Math.floor(minX), 0), x1 = Math.min(Math.floor(maxX) + 2, W);
-    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) catWin.push(y * W + x);
-    this.CATWIN = Int32Array.from(catWin);
+    return true;
+  }
 
-    // Pre-project static bulbs, reflections, candles, lamp, star
-    this.bulbProj = BULB.map((b) => {
-      const [px, py, d] = project1(b);
-      const j = clamp(Math.round(py), 0, H - 1) * W + clamp(Math.round(px), 0, W - 1);
-      const seen = d < T[j] + 0.07;
-      const [fx, fy] = project1([b[0], -b[1], b[2]]);
-      const fj = clamp(Math.round(fy), 0, H - 1) * W + clamp(Math.round(fx), 0, W - 1);
-      const [gx, gy] = project1([b[0], b[1], 2 * RZ - b[2]]);
-      const gj = clamp(Math.round(gy), 0, H - 1) * W + clamp(Math.round(gx), 0, W - 1);
-      return { px, py, seen, fj, gx, gy, gInGlass: GLASS[gj] === 1 };
-    });
-    this.candProj = CANDLE.map((c) => project1(c));
-    this.lampProj = project1(LAMP);
-    this.starProj = project1(STAR);
+  /** Complete any remaining bake steps synchronously if needed */
+  ensureBaked() {
+    if (this._baked) return;
+    this.bakeStep(Infinity);
+  }
 
-    this.D = D; this.T = T; this.P = P; this.Nrm = Nrm;
-    this.ALB = ALB; this.EM = EM; this.OUT = OUT; this.INS = INS;
-    this.GLASS = GLASS; this.FLOOR = FLOOR; this.ENV_MASK = ENV_MASK;
-    this.FIRE_IDX = Int32Array.from(FIRE_IDX);
-    this.LOG_IDX = Int32Array.from(LOG_IDX);
-    this.FROST_IDX = Int32Array.from(FROST_IDX);
-    this.GLASS_IDX = Int32Array.from(GLASS_IDX);
+  /** Cached warm cozy glimpse inside the glass dome (zero per-frame cost during zoom) */
+  getGlimpseRGBA() {
+    this.ensureBaked();
+    return this._glimpseRGBA;
   }
 
   /** Accurate pixel-exact + padded touch hitbox for the flat 3D envelope */

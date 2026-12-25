@@ -36,46 +36,245 @@ let lastFrameMs = performance.now();
 
 const setState = (s) => { state = s; stateAt = performance.now(); };
 
-// ── letter modal ──
-function fillLetter() {
-  const L = LETTER_CONTENT;
-  $('letterTitle').textContent = L.title;
-  $('letterGreeting').textContent = L.greeting;
-  $('letterClosing').textContent = L.closing || '';
-  $('letterSignature').textContent = L.signature || '';
+// ── multi-letter storage & modal ──
+const LETTERS_STORAGE_KEY = 'christmas-night-journey:letters:v1';
+
+function loadUserLetters() {
+  try {
+    const raw = localStorage.getItem(LETTERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item) => item && typeof item === 'object' && typeof item.title === 'string');
+  } catch {
+    return [];
+  }
+}
+
+function saveUserLetters(list) {
+  try {
+    localStorage.setItem(LETTERS_STORAGE_KEY, JSON.stringify(list));
+  } catch {}
+}
+
+let userLetters = loadUserLetters();
+// Letter 1 is always the original read-only letter from config.js; Letter 2+ are user letters
+const getAllLetters = () => [
+  { ...LETTER_CONTENT, readOnly: true },
+  ...userLetters.map((l) => ({ ...l, readOnly: false })),
+];
+
+let activeLetterIndex = 0; // 0 = Letter 1 (read-only), >= 1 = userLetters[index - 1]
+let editingUserIndex = null; // null = creating new letter, >= 0 = editing userLetters[editingUserIndex]
+let returnToReaderAfterForm = false;
+
+const overlay = $('letterOverlay');
+const listView = $('letterListView');
+const readView = $('letterReadView');
+const formView = $('letterFormView');
+const letterListEl = $('letterList');
+
+function showLetterView(view) {
+  listView.hidden = view !== 'list';
+  readView.hidden = view !== 'read';
+  formView.hidden = view !== 'form';
+}
+
+function renderLetterList() {
+  const all = getAllLetters();
+  letterListEl.textContent = '';
+
+  all.forEach((letter, idx) => {
+    const num = idx + 1;
+    const card = document.createElement('div');
+    card.className = 'letter-card';
+    card.setAttribute('role', 'listitem');
+
+    const mainBtn = document.createElement('button');
+    mainBtn.type = 'button';
+    mainBtn.className = 'letter-card-main';
+    mainBtn.addEventListener('click', () => openLetterByIndex(idx));
+
+    const label = document.createElement('span');
+    label.className = 'letter-card-label';
+    label.textContent = `Letter ${num}`;
+
+    const title = document.createElement('span');
+    title.className = 'letter-card-title';
+    title.textContent = letter.title || `Letter ${num}`;
+
+    mainBtn.appendChild(label);
+    mainBtn.appendChild(title);
+    card.appendChild(mainBtn);
+
+    // Letter 1 is strictly read-only; Letter 2+ support Edit & Delete
+    if (!letter.readOnly) {
+      const actions = document.createElement('div');
+      actions.className = 'letter-card-actions';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'card-act';
+      editBtn.textContent = 'Edit';
+      editBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openLetterForm(idx - 1, false);
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'card-act danger';
+      delBtn.textContent = 'Delete';
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteUserLetter(idx - 1);
+      });
+
+      actions.appendChild(editBtn);
+      actions.appendChild(delBtn);
+      card.appendChild(actions);
+    }
+
+    letterListEl.appendChild(card);
+  });
+}
+
+function fillLetter(letter) {
+  $('letterTitle').textContent = letter.title || '';
+  $('letterGreeting').textContent = letter.greeting || '';
+  $('letterClosing').textContent = letter.closing || '';
+  $('letterSignature').textContent = letter.signature || '';
   const body = $('letterBody');
   body.textContent = '';
-  for (const para of L.body) {
+  const paras = Array.isArray(letter.body) ? letter.body : [];
+  for (const para of paras) {
     if (!para) continue;
     const p = document.createElement('p');
     p.textContent = para;
     body.appendChild(p);
   }
+  $('letterScroll').scrollTop = 0;
+  // Enforce read-only permission for Letter 1
+  $('editLetterBtn').hidden = !!letter.readOnly;
+  $('deleteLetterBtn').hidden = !!letter.readOnly;
 }
-fillLetter();
 
-const overlay = $('letterOverlay');
+function openLetterByIndex(idx) {
+  const all = getAllLetters();
+  const safeIdx = clamp(idx, 0, all.length - 1);
+  activeLetterIndex = safeIdx;
+  fillLetter(all[safeIdx]);
+  showLetterView('read');
+  audio.rustle();
+  $('foldBtn').focus({ preventScroll: true });
+}
+
+function openLetterForm(userIdx = null, fromReader = false) {
+  editingUserIndex = userIdx;
+  returnToReaderAfterForm = fromReader;
+  const isEdit = userIdx !== null && userLetters[userIdx];
+  $('letterFormHeading').textContent = isEdit ? `Edit Letter ${userIdx + 2}` : `New Letter (Letter ${userLetters.length + 2})`;
+  if (isEdit) {
+    const l = userLetters[userIdx];
+    $('inputTitle').value = l.title || '';
+    $('inputGreeting').value = l.greeting || '';
+    $('inputBody').value = Array.isArray(l.body) ? l.body.join('\n\n') : '';
+    $('inputClosing').value = l.closing || '';
+    $('inputSignature').value = l.signature || '';
+  } else {
+    $('inputTitle').value = '';
+    $('inputGreeting').value = '';
+    $('inputBody').value = '';
+    $('inputClosing').value = '';
+    $('inputSignature').value = '';
+  }
+  showLetterView('form');
+  $('inputTitle').focus({ preventScroll: true });
+}
+
+function deleteUserLetter(userIdx) {
+  if (userIdx < 0 || userIdx >= userLetters.length) return;
+  const label = `Letter ${userIdx + 2}`;
+  if (!confirm(`Delete ${label}?`)) return;
+  userLetters.splice(userIdx, 1);
+  saveUserLetters(userLetters);
+  renderLetterList();
+  showLetterView('list');
+  $('newLetterBtn').focus({ preventScroll: true });
+}
+
 function openLetter() {
   if (letterOpen) return;
   letterOpen = true;
   hover = null;
   updateTip();
   audio.rustle();
+  renderLetterList();
+  showLetterView('list');
   overlay.hidden = false;
   overlay.setAttribute('aria-hidden', 'false');
   requestAnimationFrame(() => requestAnimationFrame(() => overlay.classList.add('show')));
-  $('foldBtn').focus({ preventScroll: true });
+  $('newLetterBtn').focus({ preventScroll: true });
 }
+
 function closeLetter(silent) {
   if (!letterOpen) return;
   letterOpen = false;
   if (!silent) audio.rustle(true);
   overlay.classList.remove('show');
   overlay.setAttribute('aria-hidden', 'true');
-  setTimeout(() => { if (!letterOpen) overlay.hidden = true; }, 500);
+  setTimeout(() => { if (!letterOpen) overlay.hidden = true; }, 450);
   canvas.focus({ preventScroll: true });
 }
+
 $('foldBtn').addEventListener('click', () => closeLetter());
+$('foldListBtn').addEventListener('click', () => closeLetter());
+$('newLetterBtn').addEventListener('click', () => openLetterForm(null, false));
+$('backToListBtn').addEventListener('click', () => {
+  renderLetterList();
+  showLetterView('list');
+  $('newLetterBtn').focus({ preventScroll: true });
+});
+$('editLetterBtn').addEventListener('click', () => {
+  if (activeLetterIndex >= 1) openLetterForm(activeLetterIndex - 1, true);
+});
+$('deleteLetterBtn').addEventListener('click', () => {
+  if (activeLetterIndex >= 1) deleteUserLetter(activeLetterIndex - 1);
+});
+$('cancelFormBtn').addEventListener('click', () => {
+  if (returnToReaderAfterForm && activeLetterIndex >= 1 && userLetters[activeLetterIndex - 1]) {
+    openLetterByIndex(activeLetterIndex);
+  } else {
+    renderLetterList();
+    showLetterView('list');
+  }
+});
+formView.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const title = $('inputTitle').value.trim();
+  const rawBody = $('inputBody').value.trim();
+  if (!title || !rawBody) return;
+  const paragraphs = rawBody.split(/\n\s*\n/).map((s) => s.trim()).filter(Boolean);
+  const entry = {
+    title,
+    greeting: $('inputGreeting').value.trim(),
+    body: paragraphs.length ? paragraphs : [rawBody],
+    closing: $('inputClosing').value.trim(),
+    signature: $('inputSignature').value.trim(),
+  };
+  let targetIdx;
+  if (editingUserIndex !== null && userLetters[editingUserIndex]) {
+    userLetters[editingUserIndex] = entry;
+    targetIdx = editingUserIndex + 1;
+  } else {
+    userLetters.push(entry);
+    targetIdx = userLetters.length; // sequential: Letter 2, Letter 3, ...
+  }
+  saveUserLetters(userLetters);
+  renderLetterList();
+  openLetterByIndex(targetIdx);
+});
+
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLetter(); });
 overlay.addEventListener('pointerdown', (e) => { if (e.target === overlay) closeLetter(); });
 
@@ -145,15 +344,19 @@ canvas.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); audio.unlock(); activate(primary()); }
 });
 
-// Unlock audio smoothly on the very first user gesture if autoplay was blocked
+// Unlock audio smoothly on the very first user gesture if browser autoplay policy blocks it
 const unlockOnGesture = (e) => {
   if (e && e.target && muteBtn.contains(e.target)) return;
   if (!audio.running) audio.unlock();
 };
-addEventListener('pointerdown', unlockOnGesture, { capture: true });
-addEventListener('click', unlockOnGesture, { capture: true });
-addEventListener('keydown', unlockOnGesture, { capture: true });
-addEventListener('touchstart', unlockOnGesture, { capture: true, passive: true });
+for (const ev of ['pointerdown', 'mousedown', 'touchstart', 'touchend', 'click', 'keydown']) {
+  addEventListener(ev, unlockOnGesture, { capture: true, passive: ev.startsWith('touch') });
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && audio.started && !audio.muted && !audio.running) {
+    audio.unlock();
+  }
+});
 
 // ── mute button ──
 const muteBtn = $('muteBtn');
@@ -275,7 +478,7 @@ function render(now, dt) {
 
     const ra = smooth(0.30, 0.72, p);
     if (ra > 0) {
-      imgB.data.set(room.renderFrame(13.5, 13.5)); // warm cozy glimpse inside the glass dome
+      imgB.data.set(room.getGlimpseRGBA()); // pre-warmed cozy glimpse inside the glass dome (zero per-frame stall)
       gB.putImageData(imgB, 0, 0);
       const k = (2 * GLOBE_SCREEN.r * s) / W;
       const R = GLOBE_SCREEN.r * s * (1 + smooth(0.8, 1, p) * 1.2);
@@ -346,9 +549,31 @@ audio.syncClocks(trainTime, roomMusicTime, roomVisualTime);
 audio.start();
 paintMute();
 
-// Pre-bake active scene on first frame
+// Silently pre-bake Scene 3 (3D raycast, lightmaps, AO, bulb glows, and dome glimpse)
+// in tiny non-blocking background slices right after page load so the first click on
+// the snow globe responds instantaneously with zero freeze or stutter.
+function scheduleRoomPrebake() {
+  if (room.isBaked) return;
+  const runSlice = (idleDeadline) => {
+    if (room.isBaked) return;
+    const budget = idleDeadline && typeof idleDeadline.timeRemaining === 'function'
+      ? Math.max(6, Math.min(12, idleDeadline.timeRemaining() - 2))
+      : 10;
+    if (!room.bakeStep(budget)) {
+      scheduleRoomPrebake();
+    }
+  };
+  if (typeof requestIdleCallback === 'function') {
+    requestIdleCallback(runSlice, { timeout: 60 });
+  } else {
+    setTimeout(() => runSlice(null), 12);
+  }
+}
+
+// Pre-bake active scene on first frame, then start background pre-baking for Scene 3
 const STEP = 1000 / SETTINGS.FPS - 3;
 let lastDraw = 0;
+let prebakeStarted = false;
 function frame(now) {
   requestAnimationFrame(frame);
   if (now - lastDraw < STEP) return;
@@ -357,6 +582,10 @@ function frame(now) {
   lastDraw = now;
   render(now, dt);
   checkTip(now);
+  if (!prebakeStarted) {
+    prebakeStarted = true;
+    scheduleRoomPrebake();
+  }
 }
 addEventListener('resize', () => { tipShown = null; updateTip(); });
 requestAnimationFrame(frame);

@@ -453,19 +453,21 @@ export class AudioEngine {
   async _loadWavTracks() {
     if (this._loading || !this.ctx) return;
     this._loading = true;
+    const loadOne = async (key, url) => {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(resp.status);
+      const arr = await resp.arrayBuffer();
+      this._buffers[key] = await this.ctx.decodeAudioData(arr);
+      if (this.scene === key) {
+        this._ensureTrackPlaying(key);
+        this.onStateChange();
+      }
+    };
+    // Prioritize active scene track so playback starts as fast as possible on page load
+    const first = this.scene === 'room' ? ['room', ROOM_AUDIO_URL] : ['train', TRAIN_AUDIO_URL];
+    const second = this.scene === 'room' ? ['train', TRAIN_AUDIO_URL] : ['room', ROOM_AUDIO_URL];
     try {
-      const [trainBuf, roomBuf] = await Promise.all([
-        fetch(TRAIN_AUDIO_URL).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
-        fetch(ROOM_AUDIO_URL).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }),
-      ]);
-      const [decodedTrain, decodedRoom] = await Promise.all([
-        this.ctx.decodeAudioData(trainBuf),
-        this.ctx.decodeAudioData(roomBuf),
-      ]);
-      this._buffers.train = decodedTrain;
-      this._buffers.room = decodedRoom;
-      this._ensureTrackPlaying(this.scene);
-      this.onStateChange();
+      await Promise.all([loadOne(first[0], first[1]), loadOne(second[0], second[1])]);
     } catch {
       // Fallback to native <audio> elements (e.g. file:// protocol)
       this._initHtmlFallback();
@@ -486,10 +488,16 @@ export class AudioEngine {
     src.loop = true;
     src.loopStart = 0;
     src.loopEnd = buf.duration;
-    src.connect(this.bus[name]);
+
+    // Gentle 45ms fade-in to prevent any click/pop on start or unlock
+    const env = c.createGain();
+    const now = c.currentTime;
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(1.0, now + 0.045);
+    src.connect(env);
+    env.connect(this.bus[name]);
 
     const offset = (name === 'train' ? this._trainClock : this._roomClock) % buf.duration;
-    const now = c.currentTime;
     src.start(now, offset);
     this._sources[name] = src;
     this._anchors[name] = now - offset;

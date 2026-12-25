@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Christmas Night Journey</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app">
+    <div class="stage" id="stage">
+      <canvas id="screen" tabindex="0" aria-label="Christmas Night Journey. Press Enter to interact."></canvas>
+      <div class="tip" id="tip" role="tooltip"></div>
+      <div class="top-controls">
+        <button class="ctrl-btn back" id="backBtn" type="button" hidden>&#8634; Back to train</button>
+        <button class="ctrl-btn mute" id="muteBtn" type="button" aria-pressed="false">&#9834; Sound: on</button>
+      </div>
+    </div>
+  </main>
+
+  <div class="letter-overlay" id="letterOverlay" hidden aria-hidden="true">
+    <article class="letter" role="dialog" aria-modal="true" aria-labelledby="letterTitle">
+      <h1 id="letterTitle"></h1>
+      <p class="greeting" id="letterGreeting"></p>
+      <div class="body" id="letterBody"></div>
+      <p class="closing" id="letterClosing"></p>
+      <p class="signature" id="letterSignature"></p>
+      <button class="fold" id="foldBtn" type="button">Fold letter</button>
+    </article>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

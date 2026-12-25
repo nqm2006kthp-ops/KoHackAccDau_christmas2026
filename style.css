@@ -1,0 +1,123 @@
+:root {
+  --paper: #f3e7c9;
+  --ink: #4a2e1a;
+  --glow: #ffb762;
+}
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: radial-gradient(ellipse at 50% 35%, #2a1a20 0%, #120a10 60%, #07040a 100%);
+  color: #e8d6bc;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+}
+.app {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  display: flex; align-items: center; justify-content: center;
+  padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+  overflow: hidden;
+}
+.stage {
+  position: relative;
+  /* keep the 270:300 (0.9) picture fully visible within 100vw / 100dvh without clipping or scrolling */
+  width: min(calc(100vw - 16px), calc((100dvh - 16px) * 0.9));
+  height: min(calc(100dvh - 16px), calc((100vw - 16px) / 0.9));
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 270 / 300;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #3a2a24, 0 0 60px rgba(255, 150, 70, 0.16), 0 20px 60px rgba(0, 0, 0, 0.7);
+  background: #000;
+}
+canvas {
+  display: block; width: 100%; height: 100%;
+  border-radius: 10px; outline: none; touch-action: manipulation;
+  image-rendering: auto;
+}
+canvas:focus-visible { box-shadow: 0 0 0 2px var(--glow); }
+canvas.pointer { cursor: pointer; }
+
+.tip {
+  position: absolute; z-index: 3; pointer-events: none;
+  transform: translate(-50%, 0%) translateY(-4px);
+  padding: 5px 10px; border-radius: 14px; white-space: nowrap;
+  background: rgba(24, 12, 8, 0.82); color: #ffe2b0; border: 1px solid rgba(255, 183, 98, 0.55);
+  font-size: clamp(11px, 1.9vw, 14px);
+  opacity: 0; transition: opacity 0.35s, transform 0.35s;
+  box-shadow: 0 0 14px rgba(255, 160, 70, 0.35);
+}
+.tip.on { opacity: 1; transform: translate(-50%, 0%) translateY(4px); }
+
+.top-controls {
+  position: fixed;
+  z-index: 6;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ctrl-btn {
+  background: rgba(20, 10, 8, 0.55); color: #f0d9b4; border: 1px solid rgba(255, 220, 170, 0.25);
+  border-radius: 14px; padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer;
+  opacity: 0.72; transition: opacity 0.2s, background 0.2s;
+  white-space: nowrap;
+}
+.ctrl-btn:hover, .ctrl-btn:focus-visible { opacity: 1; background: rgba(60, 30, 18, 0.85); }
+.ctrl-btn[hidden] { display: none; }
+
+/* ── the letter ── */
+.letter-overlay {
+  position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(8, 3, 6, 0.72); backdrop-filter: blur(3px);
+  opacity: 0; transition: opacity 0.5s;
+}
+.letter-overlay[hidden] { display: none; }
+.letter-overlay.show { opacity: 1; }
+.letter {
+  position: relative; width: min(540px, 100%); max-height: 90dvh; overflow-y: auto;
+  padding: clamp(18px, 3.6vw, 34px) clamp(18px, 4.2vw, 40px) 22px;
+  color: var(--ink);
+  font-family: Georgia, "Palatino Linotype", "Book Antiqua", serif;
+  font-size: clamp(14px, 2.2vw, 16.5px); line-height: 1.56;
+  background:
+    radial-gradient(ellipse at 20% 10%, rgba(255, 255, 255, 0.5), transparent 55%),
+    radial-gradient(ellipse at 90% 100%, rgba(160, 110, 50, 0.28), transparent 60%),
+    repeating-linear-gradient(0deg, rgba(120, 80, 30, 0.04) 0 2px, transparent 2px 5px),
+    var(--paper);
+  border-radius: 3px;
+  box-shadow: inset 0 0 40px rgba(150, 100, 40, 0.35), 0 18px 50px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(110, 70, 30, 0.4);
+  transform: translateY(40px) rotate(-1.2deg) scale(0.92);
+  transition: transform 0.6s cubic-bezier(.2, .9, .25, 1.1);
+}
+.letter-overlay.show .letter { transform: translateY(0) rotate(-0.4deg) scale(1); }
+.letter h1 {
+  margin: 0 0 14px; text-align: center; font-weight: normal; font-style: italic;
+  font-size: clamp(24px, 5vw, 34px); color: #7a1f26; letter-spacing: 0.02em;
+}
+.letter h1::after {
+  content: "\2744  \2022  \2744"; display: block; font-size: 13px; letter-spacing: 0.5em; color: #a8803c; margin-top: 4px;
+}
+.letter p { margin: 0 0 0.9em; }
+.letter .greeting { font-style: italic; font-size: 1.12em; }
+.letter .body p { text-indent: 1.4em; text-align: justify; hyphens: auto; }
+.letter .closing { margin: 1.1em 0 0.1em; font-style: italic; }
+.letter .signature {
+  font-family: "Segoe Script", "Bradley Hand", "Brush Script MT", cursive; font-size: 1.5em; color: #7a1f26;
+  margin-bottom: 1em;
+}
+.fold {
+  display: block; margin: 8px auto 0; cursor: pointer;
+  font: inherit; font-size: 0.9em; color: #f8e9c8; background: #8a2530;
+  border: 1px solid #5c141c; border-radius: 20px; padding: 7px 22px;
+  box-shadow: 0 2px 0 #5c141c, 0 6px 12px rgba(0, 0, 0, 0.3);
+}
+.fold:hover, .fold:focus-visible { background: #a02e3a; }
+.fold:active { transform: translateY(1px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .letter, .letter-overlay, .tip { transition: none; }
+}

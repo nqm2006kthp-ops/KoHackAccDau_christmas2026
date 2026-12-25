@@ -29,7 +29,7 @@ export const LETTER_CONTENT = {
     // 'I wanted to tell you that this year I am grateful for the quiet moments: a warm cup of cocoa, the crackle of the fire, and the thought of you somewhere out there under the same falling snow.',
     // 'May your night be soft and golden, your heart light, and your new year full of small, bright wonders. Wherever the road takes you, there will always be a seat by the window and a light left on.',
     'Chúc người đọc thư này 🫵 không chỉ một Giáng Sinh mà những ngày khác đều gặp được chuyện vui, nếu gặp chuyện buồn thì cũng nhanh chóng giải quyết được. Chúc ví lúc nào cũng dày, công việc thuận lợi, gặp áp lực cũng đủ bình tĩnh để xử lý. Chúc tay to đến mức deadline gặp cũng phải né. Chúc khỏe như vâm để cái gì cũng chan được.',
-    'Chúc năm nay và cả những năm sau nữa, vẫn luôn rạng rỡ như thế. Merry Chít Mớt 🎄'
+    'Chúc năm nay và cả những năm sau nữa, vẫn luôn rạng rỡ nhá. Merry Chít Mớt 🎄'
   ],
   closing: 'Người gửi,',
   signature: 'Thằng Code Web 🙂‍↕️',

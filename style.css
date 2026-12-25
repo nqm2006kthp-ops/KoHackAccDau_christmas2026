@@ -332,7 +332,7 @@ canvas.pointer { cursor: pointer; }
 }
 .letter p { margin: 0 0 0.9em; }
 .letter .greeting { font-style: italic; font-size: 1.12em; }
-.letter .body p { text-indent: 1.4em; text-align: justify; hyphens: auto; }
+.letter .body p { text-indent: 1.4em; text-align: justify; hyphens: auto; overflow-wrap: break-word;}
 .letter .closing { margin: 1.1em 0 0.1em; font-style: italic; }
 .letter .signature {
   font-family: 'Dancing Script', cursive;

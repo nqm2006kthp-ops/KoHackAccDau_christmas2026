@@ -11,8 +11,8 @@ export const SETTINGS = {
   FPS: 30,                         // 30 is the sweet spot; raise to 60 on fast machines
   MASTER_VOLUME: 1.0,
   START_MUTED: false,
-  TOOLTIP_GLOBE: 'Click the snow globe',
-  TOOLTIP_ENVELOPE: 'Open the letter',
+  TOOLTIP_GLOBE: 'Click the snow globe\n(Lần đầu bấm hơi lag)',
+  TOOLTIP_ENVELOPE: 'Open the letter\n(Bấm hẳn vào thư nhá)',
   ZOOM_MS: 2400,                   // zoom into the dome
   SWIRL_MS: 1800,                  // soft warm glow that dissolves into the room
 };

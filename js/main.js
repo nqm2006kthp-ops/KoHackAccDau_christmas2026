@@ -391,7 +391,19 @@ function updateTip() {
   const p = want === 'globe'
     ? { x: GLOBE_SCREEN.x, y: GLOBE_SCREEN.y + GLOBE_SCREEN.r * 1.65 + 4, s: SETTINGS.TOOLTIP_GLOBE }
     : { x: ENVELOPE_SCREEN.x, y: ENVELOPE_SCREEN.y + 14, s: SETTINGS.TOOLTIP_ENVELOPE };
-  tip.textContent = p.s;
+  const [mainText, subText] = p.s.split('\n');
+  tip.replaceChildren();
+
+  const main = document.createElement('div');
+  main.textContent = mainText;
+  tip.appendChild(main);
+
+  if (subText) {
+    const sub = document.createElement('div');
+    sub.className = 'tip-sub';
+    sub.textContent = subText;
+    tip.appendChild(sub);
+  }
   const r = canvas.getBoundingClientRect(), sr = stage.getBoundingClientRect();
   const half = Math.max(tip.offsetWidth / 2 + 8, 56);
   const tipH = tip.offsetHeight || 28;
